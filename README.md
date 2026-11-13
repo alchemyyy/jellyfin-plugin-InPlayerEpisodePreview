@@ -48,6 +48,42 @@ This modification has support for the following clients:
 * Start a new episode
 * Should work with custom themes
 
+## Changes in this fork
+
+This fork of [Namo2/InPlayerEpisodePreview](https://github.com/Namo2/InPlayerEpisodePreview), version 2.5.1, changes how
+the plugin reaches the page, how its popup looks and behaves, and how fast it opens.
+
+- The server adds the plugin's script tag to Jellyfin Web's `index.html` as it serves it, at `/web/` and
+  `/web/index.html`. The plugin no longer writes `index.html` on disk or uses File Transformation, so it works where
+  the web client's files are read-only, such as the Debian package. A tag an earlier version wrote into `index.html` is
+  dropped, so the page loads the script once.
+- The popup opens as a drop-down above the player's timeline, a fixed 4.375rem (about 65px) in from the window's right
+  edge, down to 8px on a window too narrow for that, with no dimmed backdrop. It opens in 30ms, a fade from 60% opacity
+  with a slide up over the last 0.05rem, and closes at once.
+- A press outside the popup closes it. A press on another of the player's buttons, or on a link or field, then does
+  what it would, so the subtitles menu opens straight from the open popup; a press on the popup's own button, or
+  anywhere else, such as on the video, only closes it. Escape closes it too.
+- The episode list is 28.8% of the window wide, but no narrower than 38rem unless the window is, and 60% of the window
+  high, whether it lists episodes or seasons.
+- On a window wide enough for the list and an 11rem sidebar beside it, a show's seasons sit in that sidebar, the open
+  season highlighted, and the header names the show; a click on a season shows its episodes. On a narrower window the
+  popup keeps one list: the season title in its header opens the list of seasons, whose header names the show and
+  whose back arrow closes the popup. The plugin's API returns the show's name with each episode for this.
+- An expanded episode has a thumbnail 15% smaller than before, its title at the top of the column beside it, then its
+  description, cut off with an ellipsis where it would outgrow that column, and at the bottom right, level with the
+  thumbnail's bottom edge, its date, runtime and rating followed by its play, watched and favorite buttons, about 23%
+  smaller. The "Show more" button and the end time are gone. A collapsed episode is a single row.
+- A hovered row shows its backdrop at once, sliding the last 0.4em in from the left over 120ms, instead of fading it
+  in. The playing episode and the open season keep that backdrop, twice as strong while hovered. A hovered or pressed
+  button shows no circle behind it; its icon fades to the accent color and grows bolder over 80ms. The buttons take the
+  space between them, so no click falls through a gap.
+- The list scrolls 38% as far per wheel step as the browser would, 76% while "Expand all items" is on, smoothly with a
+  mouse wheel and at once with a trackpad. Clicking an episode to expand it keeps its top edge in place, then scrolls
+  the list just enough to show all of it.
+- Opening the popup no longer stalls playback. The episodes go into the list a few at a time over successive frames,
+  the playing one first, and nothing makes the browser stop to lay out the page, which the old "Show more" check did
+  for every description.
+
 ## 📸 Preview
 <img src="https://github.com/Namo2/InPlayerEpisodePreview/blob/master/Images/preview.gif" width="550" height="450">
 
@@ -59,15 +95,17 @@ This preview is missing the new buttons for marking an episode as completed or f
 
 ### Jellyfin Web Client (Server)
 
-> [!NOTE]
-> It is highly recommended to have [file-transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) at least v2.2.1.0 installed. It helps avoid permission issues while modifying index.html on any kind of installation!
-<details open>
-<summary> See instructions... </summary>
+This fork is not in a plugin repository. To build it, run `npm ci` in `Namo.Plugin.InPlayerEpisodePreview`, then
+`dotnet publish Namo.Plugin.InPlayerEpisodePreview/Namo.Plugin.InPlayerEpisodePreview.csproj -c Release`, which also
+bundles the client script with webpack.
 
-1. Add the manifest `https://raw.githubusercontent.com/Namo2/InPlayerEpisodePreview/master/manifest.json` as a Jellyfin plugin repository to your server.
-2. Install the plugin `InPlayerEpisodePreview` from the repository.
-3. Restart the Jellyfin server.
-</details>
+On a Debian package install reachable over key-based SSH, `./deploy.sh` (Git Bash on Windows) publishes the plugin,
+packages it with a `meta.json`, removes every installed version of it, the stock plugin included, installs the new one
+and restarts Jellyfin. It deploys to the `media` SSH host by default; `./deploy.sh --help` lists the options.
+
+By hand: stop Jellyfin, remove any `InPlayerEpisodePreview_*` folder from the server's `plugins` directory, copy
+`Namo.Plugin.InPlayerEpisodePreview.dll` from `Namo.Plugin.InPlayerEpisodePreview/bin/Release/net10.0/publish/` into a
+new `InPlayerEpisodePreview_2.5.1.3` folder there, and start Jellyfin. File Transformation is not needed.
 
 ### Jellyfin Media Player (JMP) Desktop Client (Deprecated)
 <details>
@@ -103,31 +141,9 @@ const plugins = [
 ## 💡 Troubleshooting
 
 ### 1. The preview button isn't visible
-This is most likely related to wrong permissions for the `index.html` file.
-
-<details>
-<summary> See a list of possible solutions... </summary>
-
-#### 1.1 Avoid this issue by using the [file-transformation](https://github.com/IAmParadox27/jellyfin-plugin-file-transformation) plugin.
-
-#### 1.2 Change Ownership inside a docker container
-If you're running jellyfin in a docker container, you can change the ownership with thie following command
-(replace jellyfin with your containername, user and group with the user and group of your container):
-```
-docker exec -it --user root jellyfin chown user:group /jellyfin/jellyfin-web/index.html && docker restart jellyfin
-```
-You can run this as a cron job on system startup.
-(Thanks to [muisje](https://github.com/muisje) for helping with [this](https://github.com/Namo2/InPlayerEpisodePreview/issues/49#issue-2825745530) solution)
-
-#### 1.3 Change Ownership running on a Windows installation
-1. Navigate to: `C:\Program Files\Jellyfin\Server\jellyfin-web\`
-2. Right-click on `index.html` → `Properties` → `Security tab` → Click on `Edit`
-3. Select your user from the list and check the Write `permission` box.
-4. Restart both the server and client.
-   (Thanks to [xeuc](https://github.com/xeuc) for [this](https://github.com/Namo2/InPlayerEpisodePreview/issues/49#issuecomment-2746136069) solution)
-
-If none of the above solutions work, please have a look at old issues. E.g. [here](https://github.com/Namo2/InPlayerEpisodePreview/issues/10) or [here](https://github.com/Namo2/InPlayerEpisodePreview/issues/49).
-</details>
+The server adds the plugin's script tag to the page as it serves it, so the web client's files need no write access.
+Check that the plugin shows as Active in Dashboard > Plugins, then reload the page. Its source should hold one
+`<script plugin="InPlayerEpisodePreview" …>` tag, just before `</body>`.
 
 <br/>
 <br/>
