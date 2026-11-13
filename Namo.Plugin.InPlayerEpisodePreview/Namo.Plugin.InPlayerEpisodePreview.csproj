@@ -60,7 +60,7 @@
     <WriteLinesToFile File="$(WebpackModeFile)" Lines="$(WebpackMode)" Overwrite="true" WriteOnlyWhenDifferent="true" />
   </Target>
 
-  <Target Name="BuildWebpack" BeforeTargets="BeforeBuild" DependsOnTargets="WriteWebpackMode" Inputs="@(WebpackSourceFiles);webpack.config.js;tsconfig.json;$(WebpackModeFile)" Outputs="Web\InPlayerPreview.js">
+  <Target Name="BuildWebpack" Condition="'$(SkipWebpack)' != 'true'" BeforeTargets="BeforeBuild" DependsOnTargets="WriteWebpackMode" Inputs="@(WebpackSourceFiles);webpack.config.js;tsconfig.json;$(WebpackModeFile)" Outputs="Web\InPlayerPreview.js">
     <Exec Command="npx webpack --config webpack.config.js --mode $(WebpackMode)" WorkingDirectory="$(MSBuildProjectDirectory)" />
   </Target>
 </Project>
