@@ -365,7 +365,7 @@ public class InPlayerPreviewController : ControllerBase
                 : [];
             var activeItemIndex = Math.Max(0, episodesInSeason.FindIndex(e => e.Id == episode.Id));
 
-            return Ok(new ItemPreviewDataResult(BaseItemKind.Episode, null, groups, seasonId, activeItemIndex));
+            return Ok(new ItemPreviewDataResult(BaseItemKind.Episode, episode.SeriesName, groups, seasonId, activeItemIndex));
         }
 
         var itemDto = _dtoService.GetBaseItemDtos([item], PreviewDtoOptions, user)[0];

@@ -1,4 +1,3 @@
-import {BaseTemplate} from "./BaseTemplate"
 import {FavoriteIconTemplate} from "./QuickActions/FavoriteIconTemplate"
 import {PlayStateIconTemplate} from "./QuickActions/PlayStateIconTemplate"
 import {PlayIconTemplate} from "./QuickActions/PlayIconTemplate"
@@ -11,9 +10,17 @@ import {adjustWatchedCount, togglePlayedStateLocally, updateBlurDom} from "../Se
 import {ExpandedItemLayout} from "../Models/ExpandedItemLayout"
 import {carryPositionOver, VersionSelectTemplate} from "./VersionSelectTemplate"
 import {ItemVersion} from "../Models/PreviewData/ItemVersion"
+import {clampDescription} from "../Services/DescriptionClamp"
+import {closePreviewPopup} from "../Services/PreviewPopup"
+import {escapeHtml} from "./Html"
 
-// Shows/hides the "start playback" overlay for a rendered list item
+export const EXPANDED_CLASS = 'previewListItem-expanded'
+// The playing item keeps the hover backdrop
+const CURRENT_CLASS = 'previewListItem-current'
+
+// Shows/hides the "start playback" overlay for a rendered list item, and marks it as the playing one
 export const setItemOverlayActive = (itemId: string, isActive: boolean): void => {
+    document.getElementById(`item-${itemId}`)?.classList.toggle(CURRENT_CLASS, isActive)
     document.getElementById(`cardOverlay-${itemId}`)?.classList.toggle('hide', isActive)
     document.getElementById(`playButton-${itemId}`)?.toggleAttribute('disabled', isActive)
 }
@@ -34,26 +41,6 @@ export const updateItemProgressDom = (itemId: string, percentage: number): void 
         </div>`)
 }
 
-// Show a "Show more" button if description exceeds max height
-export const applyDescriptionReadMore = (itemContainer: Element): void => {
-    const description = itemContainer.querySelector<HTMLElement>('.previewItemDescription')
-    const readMoreButton = itemContainer.querySelector<HTMLElement>('.previewItemReadMoreButton')
-    if (!description || !readMoreButton) return
-
-    description.classList.remove('expanded')
-    readMoreButton.textContent = 'Show more'
-
-    const isOverflowing = description.scrollHeight > description.clientHeight
-    readMoreButton.classList.toggle('hide', !isOverflowing)
-    if (!isOverflowing) return
-
-    readMoreButton.onclick = (e: MouseEvent): void => {
-        e.stopPropagation()
-        const expanded = description.classList.toggle('expanded')
-        readMoreButton.textContent = expanded ? 'Show less' : 'Show more'
-    }
-}
-
 // Index number span for the title row, e.g. "<span>1</span>" or "<span>1-2</span>" for a multi-episode file.
 // Empty for Movies, or items without an IndexNumber.
 const indexNumberHtml = (item: PreviewItem, groupType: ItemType): string => {
@@ -66,11 +53,11 @@ const indexNumberHtml = (item: PreviewItem, groupType: ItemType): string => {
     return `<span>${item.IndexNumber}</span>`
 }
 
-export class ListElementTemplate extends BaseTemplate {
-    private readonly quickActionContainer: HTMLElement
-    private playStateIcon: PlayStateIconTemplate
-    private favoriteIcon: FavoriteIconTemplate
-    private playIcon?: PlayIconTemplate
+// One item of the list: a single row with its title and quick actions while collapsed; expanded, its thumbnail, title,
+// description, info and quick actions, laid out by the style. Many items are built as one string and parsed at once,
+// then each wires its element before the batch joins the page.
+export class ListElementTemplate {
+    private element: HTMLElement | null = null
     private versionSelect?: VersionSelectTemplate
     private versions: ItemVersion[] = []
     private hasUserDataPerVersion: boolean = false
@@ -78,55 +65,28 @@ export class ListElementTemplate extends BaseTemplate {
     // Version this item plays in the current session
     private playingVersionId?: string
 
-    constructor(container: HTMLElement, positionAfterIndex: number, private item: PreviewItem, private playbackHandler: PlaybackHandler, private programDataStore: ProgramDataStore) {
-        super(container, positionAfterIndex)
-        this.setElementId(`item-${item.Id}`)
-
-        // create temp quick action container
-        this.quickActionContainer = document.createElement('div')
-
-        // create quick actions
-        this.playStateIcon = new PlayStateIconTemplate(this.quickActionContainer, -1, this.item)
-        this.favoriteIcon = new FavoriteIconTemplate(this.quickActionContainer, 0, this.item)
-        if (!this.programDataStore.pluginSettings.ExpandAllItems)
-            this.playIcon = new PlayIconTemplate(this.quickActionContainer, -1, this.item, this.item.Id === this.programDataStore.activeMediaSourceId)
-    }
+    constructor(private item: PreviewItem, private playbackHandler: PlaybackHandler, private programDataStore: ProgramDataStore) { }
 
     getTemplate(): string {
-        // add quick actions
-        this.playStateIcon.render()
-        this.favoriteIcon.render()
-        this.playIcon?.render()
-
-        // add item details/info
-        const detailsContainer: HTMLDivElement = document.createElement('div')
-        const details: ItemDetailsTemplate = new ItemDetailsTemplate(detailsContainer, -1, this.item)
-        details.render()
-
-        const backgroundImageStyle: string = `background-image: url('../Items/${this.item.Id}/Images/Primary?tag=${this.item.PrimaryImageTag}')`
-
-        const shouldBlur: boolean = !(this.programDataStore.pluginSettings.OnlyBlurUnwatched && this.item.UserData.Played)
-
+        const settings = this.programDataStore.pluginSettings
+        const itemId = this.item.Id
+        const isPlaying = this.isPlaying
+        const shouldBlur: boolean = !(settings.OnlyBlurUnwatched && this.item.UserData.Played)
         // Only takes effect while every item is force-expanded
-        const useSideBySideLayout: boolean = this.programDataStore.pluginSettings.ExpandAllItems
-            && this.programDataStore.pluginSettings.ExpandedItemLayout === ExpandedItemLayout.SideBySide
-
+        const useSideBySideLayout: boolean = settings.ExpandAllItems && settings.ExpandedItemLayout === ExpandedItemLayout.SideBySide
         const indexNumber: string = indexNumberHtml(this.item, this.programDataStore.type)
+        const name: string = escapeHtml(this.item.Name ?? '')
 
-        // language=HTML
-        const titleRow: string = `
-            <div class="previewItemContainer flex">
-                <button class="listItem previewItemTitle${indexNumber ? '' : ' previewItemTitle-noIndex'}" type="button">
-                    ${indexNumber}
-                    <div class="listItemBody actionsheetListItemBody">
-                        <span class="actionSheetItemText">${this.item.Name}</span>
-                    </div>
-                </button>
-                <div class="previewQuickActionContainer flex">
-                    ${this.quickActionContainer.innerHTML}
-                </div>
-            </div>
-        `
+        const classes: string = [
+            'listItem listItem-button actionSheetMenuItem emby-button previewListItem previewMediaItem',
+            settings.ExpandAllItems || isPlaying ? EXPANDED_CLASS : '',
+            useSideBySideLayout ? 'previewListItem-sideBySide' : '',
+            isPlaying ? CURRENT_CLASS : ''
+        ].filter(Boolean).join(' ')
+
+        const quickActions: string = (settings.ExpandAllItems ? '' : new PlayIconTemplate(null, -1, this.item, isPlaying).getTemplate())
+            + new PlayStateIconTemplate(null, -1, this.item).getTemplate()
+            + new FavoriteIconTemplate(null, -1, this.item).getTemplate()
 
         // language=HTML
         const imageCard: string = `
@@ -134,29 +94,29 @@ export class ListElementTemplate extends BaseTemplate {
                 <div class="cardBox">
                     <div class="cardScalable">
                         <div class="cardPadder cardPadder-overflowBackdrop lazy-hidden-children">
-                            <span class="cardImageIcon material-icons tv" aria-hidden="true"/>
+                            <span class="cardImageIcon material-icons tv" aria-hidden="true"></span>
                         </div>
-                        <button id="previewItemImageCard-${this.item.Id}"
-                                class="cardImageContainer cardContent itemAction lazy blurhashed lazy-image-fadein-fast ${this.programDataStore.pluginSettings.BlurThumbnail && shouldBlur ? 'blur' : ''}"
+                        <button id="previewItemImageCard-${itemId}"
+                                class="cardImageContainer cardContent itemAction lazy blurhashed lazy-image-fadein-fast ${settings.BlurThumbnail && shouldBlur ? 'blur' : ''}"
                                 data-action="link"
-                                style="${backgroundImageStyle}">
+                                style="background-image: url('../Items/${itemId}/Images/Primary?tag=${this.item.PrimaryImageTag}')">
                         </button>
-                        ${this.programDataStore.pluginSettings.ShowWatchProgress && this.item.UserData.PlayedPercentage ?
+                        ${settings.ShowWatchProgress && this.item.UserData.PlayedPercentage ?
                             `<div class="innerCardFooter fullInnerCardFooter innerCardFooterClear itemProgressBar">
                                 <div class="itemProgressBarForeground"
                                     style="width:${this.item.UserData.PlayedPercentage}%;">
                                 </div>
                             </div>` : ''
                         }
-                        <div id="cardOverlay-${this.item.Id}"
-                             class="cardOverlayContainer itemAction ${this.item.Id === this.programDataStore.activeMediaSourceId ? 'hide' : ''}"
+                        <div id="cardOverlay-${itemId}"
+                             class="cardOverlayContainer itemAction ${isPlaying ? 'hide' : ''}"
                              data-action="link">
-                            <button id="start-item-${this.item.Id}"
+                            <button id="start-item-${itemId}"
                                     is="paper-icon-button-light"
                                     class="cardOverlayButton cardOverlayButton-hover itemAction paper-icon-button-light cardOverlayFab-primary"
                                     data-action="resume">
                                 <span class="material-icons cardOverlayButtonIcon cardOverlayButtonIcon-hover play_arrow"
-                                    aria-hidden="true"/>
+                                    aria-hidden="true"></span>
                             </button>
                         </div>
                     </div>
@@ -165,58 +125,36 @@ export class ListElementTemplate extends BaseTemplate {
         `
 
         // language=HTML
-        const descriptionBlock: string = `
-            <span class="previewItemDescription ${this.programDataStore.pluginSettings.BlurDescription && shouldBlur ? 'blur' : ''}">
-                ${this.item.Description ?? ''}
-            </span>
-            <button type="button" class="previewItemReadMoreButton hide">Show more</button>
-        `
-
-        // language=HTML
-        const contentRow: string = useSideBySideLayout ? `
-            <div class="flex previewItemContentRow">
-                ${imageCard}
-                <div class="previewItemDescriptionColumn">
-                    ${titleRow}
-                    ${detailsContainer.innerHTML}
-                    ${descriptionBlock}
-                </div>
-            </div>
-        ` : `
-            ${detailsContainer.innerHTML}
-            <div class="flex previewItemContentRow">
-                ${imageCard}
-                <div class="previewItemDescriptionColumn">
-                    ${descriptionBlock}
-                </div>
-            </div>
-        `
-
-        // language=HTML
         return `
-            <div id="${this.getElementId()}"
-                 class="listItem listItem-button actionSheetMenuItem emby-button previewListItem${useSideBySideLayout ? ' previewListItem-sideBySide' : ''}"
-                 is="emby-button"
-                 data-id="${this.item.Id}">
-                ${useSideBySideLayout ? '' : titleRow}
-                <div class="previewListItemContent hide">
-                    ${contentRow}
-                </div>
+            <div id="item-${itemId}" class="${classes}" data-id="${itemId}">
+                ${imageCard}
+                <button class="listItem previewItemTitle${indexNumber ? '' : ' previewItemTitle-noIndex'}" type="button">
+                    ${indexNumber}
+                    <div class="listItemBody actionsheetListItemBody">
+                        <span class="actionSheetItemText" title="${name}">${name}</span>
+                    </div>
+                </button>
+                <span class="previewItemDescription ${settings.BlurDescription && shouldBlur ? 'blur' : ''}">${this.item.Description ?? ''}</span>
+                ${new ItemDetailsTemplate(null, -1, this.item).getTemplate()}
+                <div class="previewQuickActionContainer flex">${quickActions}</div>
             </div>
         `
     }
 
-    public render(clickHandler: Function): void {
-        const renderedElement: HTMLElement = this.addElementToContainer()
-        renderedElement.addEventListener('click', (e) => clickHandler(e))
-        
-        const playStateButton: HTMLElement = document.getElementById(`playStateButton-${this.item.Id}`)
-        playStateButton?.addEventListener('click', (e: MouseEvent) => {
+    // Wires the item's element before it joins the page
+    public bind(element: HTMLElement, onSelect: (template: ListElementTemplate) => void): void {
+        this.element = element
+        element.addEventListener('click', (e: MouseEvent) => {
+            e.stopPropagation()
+            onSelect(this)
+        })
+
+        element.querySelector(`#playStateButton-${this.item.Id}`)?.addEventListener('click', (e: MouseEvent) => {
             e.stopPropagation()
             togglePlayedStateLocally(this.programDataStore, this.item.Id)
         })
-        
-        renderedElement.querySelector('.previewItemDescription')
+
+        element.querySelector('.previewItemDescription')
             ?.addEventListener('click', (e: MouseEvent) => e.stopPropagation())
 
         const startPlayback = (e: MouseEvent): void => {
@@ -228,17 +166,36 @@ export class ListElementTemplate extends BaseTemplate {
 
             void this.playbackHandler.play(this.item.Id, this.item.UserData.PlaybackPositionTicks)
             if (this.programDataStore.pluginSettings.AutoClosePreview)
-                document.getElementById('previewPopup')?.remove()
+                closePreviewPopup()
         }
-        document.getElementById(`start-item-${this.item.Id}`).addEventListener('click', startPlayback)
-        document.getElementById(`playButton-${this.item.Id}`)?.addEventListener('click', startPlayback)
+        element.querySelector(`#start-item-${this.item.Id}`)?.addEventListener('click', startPlayback)
+        element.querySelector(`#playButton-${this.item.Id}`)?.addEventListener('click', startPlayback)
 
         if (this.programDataStore.pluginSettings.ShowAlternateVersions && (this.item.MediaSourceCount ?? 0) > 1)
             this.renderVersionSelect()
     }
 
+    // Starts what needs the element in the page: its description's clamp, and an expanded item's versions
+    public attached(): void {
+        clampDescription(this.element.querySelector('.previewItemDescription'))
+        if (this.isExpanded) this.ensureVersionsLoaded()
+    }
+
+    public get itemElement(): HTMLElement | null {
+        return this.element
+    }
+
+    public get isExpanded(): boolean {
+        return !!this.element?.classList.contains(EXPANDED_CLASS)
+    }
+
+    public expand(): void {
+        this.element.classList.add(EXPANDED_CLASS)
+        this.ensureVersionsLoaded()
+    }
+
     // Versions load once the item gets expanded
-    public ensureVersionsLoaded(): void {
+    private ensureVersionsLoaded(): void {
         if (!this.versionSelect || this.versionsLoad) return
         this.versionsLoad = this.loadVersions()
     }
@@ -248,7 +205,7 @@ export class ListElementTemplate extends BaseTemplate {
     }
 
     private renderVersionSelect(): void {
-        const detailsElement = document.getElementById(`item-${this.item.Id}-details`)
+        const detailsElement = this.element.querySelector<HTMLElement>(`#item-${this.item.Id}-details`)
         if (!detailsElement) return
 
         this.versionSelect = new VersionSelectTemplate(detailsElement, detailsElement.children.length - 1, this.item.Id, this.item.MediaSourceCount)
@@ -295,7 +252,7 @@ export class ListElementTemplate extends BaseTemplate {
 
         void this.playbackHandler.play(this.item.Id, positionTicks, version.Id)
         if (this.programDataStore.pluginSettings.AutoClosePreview)
-            document.getElementById('previewPopup')?.remove()
+            closePreviewPopup()
     }
 
     // Stores runtime, progress and played state of the playing version on this item
@@ -324,8 +281,8 @@ export class ListElementTemplate extends BaseTemplate {
     // Renders the given version's data into this item. Display only, playback stays untouched.
     private showVersion(versionId: string): void {
         const version = this.versions.find(v => v.Id === versionId)
-        const element = document.getElementById(`item-${this.item.Id}`)
-        if (!version || !element) return
+        const element = this.element
+        if (!version || !element?.isConnected) return
 
         const isPlayingVersion = this.isPlaying && version.Id === this.playingVersionId
         const storeItem = this.programDataStore.getItemById(this.item.Id) ?? this.item
@@ -338,7 +295,7 @@ export class ListElementTemplate extends BaseTemplate {
         const title = element.querySelector('.previewItemTitle .actionSheetItemText')
         if (title) title.textContent = displayItem.Name ?? ''
         
-        const detailsElement = document.getElementById(`item-${this.item.Id}-details`)
+        const detailsElement = element.querySelector(`#item-${this.item.Id}-details`)
         const versionRow = this.versionSelect.getElement()
         if (detailsElement && versionRow) {
             const detailsContainer = document.createElement('div')
@@ -351,15 +308,11 @@ export class ListElementTemplate extends BaseTemplate {
         const [imageItemId, imageTag] = version.Item.PrimaryImageTag
             ? [version.Item.Id, version.Item.PrimaryImageTag]
             : [this.item.Id, this.item.PrimaryImageTag]
-        const imageCard = document.getElementById(`previewItemImageCard-${this.item.Id}`)
+        const imageCard = element.querySelector<HTMLElement>(`#previewItemImageCard-${this.item.Id}`)
         if (imageCard) imageCard.style.backgroundImage = `url('../Items/${imageItemId}/Images/Primary?tag=${imageTag}')`
 
         const description = element.querySelector('.previewItemDescription')
-        const content = element.querySelector('.previewListItemContent')
-        if (description && content) {
-            description.innerHTML = displayItem.Description ?? ''
-            applyDescriptionReadMore(content)
-        }
+        if (description) description.innerHTML = displayItem.Description ?? ''
 
         if (this.programDataStore.pluginSettings.ShowWatchProgress)
             updateItemProgressDom(this.item.Id, displayItem.UserData.PlayedPercentage ?? 0)
@@ -367,7 +320,7 @@ export class ListElementTemplate extends BaseTemplate {
         
         const quickActionsMatchVersion = !this.hasUserDataPerVersion || version.Id === this.item.Id
         for (const buttonId of [`playStateButton-${this.item.Id}`, `favoriteButton-${this.item.Id}`])
-            document.getElementById(buttonId)?.toggleAttribute('disabled', !quickActionsMatchVersion)
+            element.querySelector(`#${buttonId}`)?.toggleAttribute('disabled', !quickActionsMatchVersion)
 
         this.versionSelect.setButtonEnabled(!isPlayingVersion)
     }

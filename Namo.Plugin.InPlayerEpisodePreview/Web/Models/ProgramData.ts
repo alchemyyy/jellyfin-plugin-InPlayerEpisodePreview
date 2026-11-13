@@ -7,7 +7,8 @@ export type ProgramData = {
     activeMediaSourceId: string
     activeGroupId: string
     type: ItemType
-    boxSetName: string
+    // The series, collection or playlist the groups belong to
+    containerName: string
     groups: Group[]
     pluginSettings: PluginSettings,
     serverSettings: ServerSettings

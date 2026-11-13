@@ -1,45 +1,146 @@
-.selectedListItem {
-    height: auto;
+/* The popup is a drop-down above the player's timeline. Its layer covers the window and lets clicks through to the
+   player; it is the size container the dialog's width and the season sidebar's room are measured against. */
+#previewPopup {
+    position: fixed;
+    inset: 0;
+    z-index: 999999;
+    pointer-events: none;
+    container: previewPopupLayer / inline-size;
 }
-.previewListItem {
-    flex-direction: column;
-    align-items: flex-start;
-}
-.previewListItemContent {
-    width: 100%;
-    min-height: 15.5vh;
-    position: relative;
+
+/* The episode list is 28.8% of the window wide, but no narrower than 38rem unless the window is. The dialog sits a
+   fixed 4.375rem in from the window's right edge, down to 8px on a window too narrow for that, and its bottom edge
+   just above the timeline (the script measures it). The lists keep one height, 60% of the window's, and give way
+   only to the space above the timeline. */
+#previewPopup .previewPopup {
+    --previewListWidth: max(28.8cqw, min(38rem, 100cqw - 16px));
+    --previewPopupWidth: var(--previewListWidth);
+    position: absolute;
+    right: max(8px, min(4.375rem, 100cqw - 8px - var(--previewPopupWidth)));
+    bottom: var(--previewPopupBottom, 1.5vh);
+    width: var(--previewPopupWidth);
+    max-width: calc(100cqw - 16px);
+    max-height: calc(100% - var(--previewPopupBottom, 1.5vh) - 8px);
+    margin: 0;
     display: flex;
     flex-direction: column;
+    pointer-events: auto;
+    border-radius: 0.4em;
+    /* It opens in 30ms: a fade from 60% opacity that holds back and comes in late (about 73% at 95% of the way),
+       with a slide up over the last 0.05rem. It closes at once. */
+    animation: previewPopupFadeIn 30ms cubic-bezier(1, 0, 1, 0.2) both, previewPopupSlideIn 30ms ease-out both;
 }
-.previewListItem-sideBySide {
-    margin-bottom: 1em;
+
+@keyframes previewPopupFadeIn {
+    from {
+        opacity: 0.6;
+    }
 }
-.previewListItem-sideBySide .previewItemTitle .actionSheetItemText {
-    font-size: 1.3em;
+
+@keyframes previewPopupSlideIn {
+    from {
+        translate: 0 0.05rem;
+    }
 }
-.previewListItem-sideBySide .previewListItemContent .itemMiscInfo.previewItemDetails {
-    margin-left: 0.5em !important;
-}
-.previewPopup {
-    animation: 140ms ease-out 0s 1 normal both running scaleup;
-    position: fixed;
-    margin: 0;
-    bottom: 1.5vh;
-    left: 50vw;
-    width: 48vw;
-}
-.previewPopupTitle {
+
+/* The header sits flush with the top edge; its title is 2pt smaller than Jellyfin's 1.8em menu titles. It names the
+   group (season) shown, or the series where the popup shows its seasons. */
+#previewPopup .previewPopupTitle {
+    flex: none;
     max-height: 4vh;
 }
-.previewPopupTitle h1.actionSheetTitle {
+
+#previewPopup .previewPopupTitle h1.actionSheetTitle {
     margin-left: 0 !important;
     flex: 1;
     min-width: 0;
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+    font-size: calc(1.8em - 2pt);
 }
+
+#previewPopup .previewPopupContainerTitle {
+    display: none;
+}
+
+/* The single-list view of the groups names the series; its back arrow closes the popup */
+#previewPopup .previewPopup-groupView .previewPopupContainerTitle {
+    display: block;
+}
+
+#previewPopup .previewPopup-groupView .previewPopupGroupTitle,
+#previewPopup .previewPopup-groupView .previewPopupTitle .previewGroupWatchedCount {
+    display: none;
+}
+
+#previewPopup .previewPopup-groupView .previewPopupTitle:hover {
+    background-color: transparent;
+}
+
+#previewPopup .previewPopupBody {
+    display: flex;
+    flex: 0 1 auto;
+    height: 60vh;
+    min-height: 0;
+}
+
+/* The script keeps the list's position as it adds items above the visible ones */
+#previewPopup .previewPopupScroller {
+    flex: 1 1 auto;
+    min-width: 0;
+    overflow-y: auto;
+    overflow-anchor: none;
+}
+
+#previewPopup .previewGroupSidebar {
+    display: none;
+    flex: none;
+    width: 11rem;
+    overflow-y: auto;
+}
+
+#previewPopup .previewSidebarGroup {
+    width: 100%;
+    text-align: start;
+}
+
+#previewPopup .previewSidebarGroup .listItemBody {
+    min-width: 0;
+}
+
+#previewPopup .previewSidebarGroup .actionSheetItemText {
+    display: block;
+}
+
+/* With room for the episode list at its usual width and an 11rem sidebar beside it, the groups (seasons) sit in the
+   sidebar, and the header across both names the series, without the back arrow that opened the group list */
+@container previewPopupLayer (min-width: calc(49rem + 16px)) {
+    #previewPopup .previewPopup-multiGroup:not(.previewPopup-groupView) {
+        --previewPopupWidth: calc(var(--previewListWidth) + 11rem);
+    }
+
+    #previewPopup .previewPopup-multiGroup:not(.previewPopup-groupView) .previewGroupSidebar {
+        display: block;
+    }
+
+    #previewPopup .previewPopup-multiGroup:not(.previewPopup-groupView) #popupTitleSwitchIcon {
+        display: none;
+    }
+
+    #previewPopup .previewPopup-multiGroup:not(.previewPopup-groupView) .previewPopupTitle:hover {
+        background-color: transparent;
+    }
+
+    #previewPopup .previewPopup-multiGroup:not(.previewPopup-groupView) .previewPopupContainerTitle:not(:empty) {
+        display: block;
+    }
+
+    #previewPopup .previewPopup-multiGroup:not(.previewPopup-groupView) .previewPopupContainerTitle:not(:empty) + .previewPopupGroupTitle {
+        display: none;
+    }
+}
+
 .previewGroupWatchedCount {
     cursor: pointer;
     pointer-events: auto;
@@ -53,109 +154,208 @@
     align-items: center;
     transition: opacity 0.15s, background-color 0.15s;
 }
+
 .previewGroupWatchedCount:hover {
     opacity: 1;
     background-color: rgba(255, 255, 255, 0.12);
 }
+
 /* Remove button highlighting when hovering over the group statistics */
 .previewGroupListItemTitle:has(.previewGroupWatchedCount:hover) {
     background: none !important;
     box-shadow: none !important;
 }
-.previewPopupScroller {
-    max-height: 60vh;
-    scrollbar-width: thin !important;
-    scrollbar-color: rgba(255, 255, 255, 0.4) transparent !important;
+
+#previewPopup .previewPopupScroller,
+#previewPopup .previewGroupSidebar {
+    scrollbar-width: thin;
+    scrollbar-color: rgba(255, 255, 255, 0.4) transparent;
 }
-.previewPopupScroller::-webkit-scrollbar {
+
+#previewPopup .previewPopupScroller::-webkit-scrollbar,
+#previewPopup .previewGroupSidebar::-webkit-scrollbar {
     width: 8px;
 }
-.previewPopupScroller::-webkit-scrollbar-track {
+
+#previewPopup .previewPopupScroller::-webkit-scrollbar-track,
+#previewPopup .previewGroupSidebar::-webkit-scrollbar-track {
     background: transparent;
 }
-.previewPopupScroller::-webkit-scrollbar-thumb {
+
+#previewPopup .previewPopupScroller::-webkit-scrollbar-thumb,
+#previewPopup .previewGroupSidebar::-webkit-scrollbar-thumb {
     background-color: rgba(255, 255, 255, 0.4);
     border-radius: 4px;
 }
-.previewPopupScroller::-webkit-scrollbar-thumb:hover {
+
+#previewPopup .previewPopupScroller::-webkit-scrollbar-thumb:hover,
+#previewPopup .previewGroupSidebar::-webkit-scrollbar-thumb:hover {
     background-color: rgba(255, 255, 255, 0.6);
 }
 
-.previewQuickActionContainer,
-.previewVersionRow {
-    margin-left: auto;
-    margin-right: -0.5em;
+/* Rows keep 6px more room on their right than Jellyfin's 0.25em list item padding. A hovered row shows its backdrop
+   at once: a layer behind it, in the theme's hover color, that slides the last 0.4em in from the left over 120ms. */
+#previewPopup .previewListItem {
+    position: relative;
+    z-index: 0;
+    overflow: hidden;
+    padding-right: calc(0.25em + 6px);
+    transition: none;
 }
-.previewQuickActionContainer button:disabled {
-    opacity: 0.3;
-    cursor: default;
+
+#previewPopup .previewListItem:hover,
+#previewPopup .previewGroupListItemTitle:hover {
+    background-color: transparent;
 }
-.previewItemContainer {
-    width: 100%;
-}
-.previewItemTitle {
+
+#previewPopup .previewListItem::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    z-index: -1;
+    background-color: var(--jf-palette-action-hover, rgba(255, 255, 255, 0.08));
+    visibility: hidden;
     pointer-events: none;
 }
-.previewItemTitle.previewItemTitle-noIndex .actionsheetListItemBody {
-    padding-inline-start: 0 !important;
+
+#previewPopup .previewListItem:hover::before {
+    visibility: visible;
+    animation: previewRowBackdropIn 120ms ease-out;
 }
-.previewGroupListItemTitle {
-    width: 100%;
+
+@keyframes previewRowBackdropIn {
+    from {
+        translate: -0.4em 0;
+    }
 }
-.previewGroupListItemTitle .listItemBody {
+
+/* The playing item and the group the sidebar shows keep that backdrop, without the slide, which the hover rule would
+   start again; hovered, it is the hover color twice over */
+#previewPopup .previewListItem-current::before,
+#previewPopup .previewListItem-current:hover::before {
+    visibility: visible;
+    animation: none;
+}
+
+#previewPopup .previewListItem-current:hover::before {
+    background-image: linear-gradient(var(--jf-palette-action-hover, rgba(255, 255, 255, 0.08)), var(--jf-palette-action-hover, rgba(255, 255, 255, 0.08)));
+}
+
+/* A collapsed item is a single row: its title, then its quick actions. It has no padding above and below. */
+#previewPopup .previewMediaItem {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    grid-template-areas: "title actions";
+    align-items: center;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
+#previewPopup .previewMediaItem:not(.previewListItem-expanded) .previewItemImageCard,
+#previewPopup .previewMediaItem:not(.previewListItem-expanded) .previewItemDescription,
+#previewPopup .previewMediaItem:not(.previewListItem-expanded) .previewItemDetails {
+    display: none;
+}
+
+/* An expanded item: the thumbnail fills the left column, 25.5% of the width, and sets the item's height; the title
+   heads the column beside it, then the description; the bottom row holds the info (date, runtime, ratings), then the
+   quick actions at the bottom right, level with the thumbnail's bottom edge */
+#previewPopup .previewMediaItem.previewListItem-expanded {
+    grid-template-columns: 25.5% minmax(0, 1fr) auto;
+    grid-template-rows: auto minmax(0, 1fr) auto;
+    grid-template-areas:
+        "card title title"
+        "card description description"
+        "card details actions";
+    align-items: start;
+    padding-top: 0.25em;
+    padding-bottom: 0.25em;
+}
+
+/* The side-by-side layout puts the info under the title, and the description below it */
+#previewPopup .previewMediaItem.previewListItem-expanded.previewListItem-sideBySide {
+    grid-template-columns: 30% minmax(0, 1fr) auto;
+    grid-template-rows: auto auto minmax(0, 1fr);
+    grid-template-areas:
+        "card title actions"
+        "card details details"
+        "card description description";
+    margin-bottom: 1em;
+}
+
+#previewPopup .previewMediaItem .previewItemImageCard {
+    grid-area: card;
+    width: auto;
+    max-width: none;
+}
+
+#previewPopup .previewItemImageCard .cardBox {
+    margin-bottom: 0.4em;
+}
+
+#previewPopup .previewListItem-expanded:not(.previewListItem-sideBySide) .previewItemImageCard .cardBox {
+    margin-top: -0.05em;
+}
+
+#previewPopup .previewMediaItem .previewItemTitle {
+    grid-area: title;
     min-width: 0;
+    pointer-events: none;
 }
-.previewGroupListItemTitle .actionSheetItemText {
-    display: block;
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-}
-.previewItemImageCard {
-    max-width: 30%;
-}
-.previewItemContentRow {
-    align-items: flex-start;
-}
-.previewItemDescriptionColumn {
-    display: flex;
-    flex-direction: column;
+
+#previewPopup .previewMediaItem .previewItemTitle .listItemBody {
     flex: 1;
     min-width: 0;
 }
-.previewItemDescription {
-    margin-left: 0.5em;
-    margin-top: 0.5em;
+
+#previewPopup .previewMediaItem .previewItemTitle .actionSheetItemText {
     display: block;
-    overflow: hidden;
-    max-height: 150px;
-}
-.previewItemDescription.expanded {
-    max-height: none;
-}
-.previewItemReadMoreButton {
-    align-self: flex-start;
-    margin-left: 0.5em;
-    margin-top: 0.25em;
-    padding: 0;
-    border: none;
-    background: none;
-    color: inherit;
-    text-decoration: underline;
-    cursor: pointer;
-    font-size: 0.9em;
-    opacity: 0.75;
-}
-.previewItemReadMoreButton:hover {
-    opacity: 1;
-}
-.previewItemDetails {
-    margin-left: 1em;
-    justify-content: start !important;
 }
 
-/* Lock the position and width of this details, so that no theme can change them */
-.previewListItemContent .itemMiscInfo.previewItemDetails {
+#previewPopup .previewItemTitle.previewItemTitle-noIndex .actionsheetListItemBody {
+    padding-inline-start: 0 !important;
+}
+
+/* The title lines up with the description; Jellyfin's list item padding would make its line taller */
+#previewPopup .previewListItem-expanded:not(.previewListItem-sideBySide) .previewItemTitle {
+    min-height: 0;
+    margin-left: 0.5em;
+    padding: 0;
+}
+
+#previewPopup .previewListItem-expanded .previewItemTitle .listItemBody {
+    padding-top: 0 !important;
+    padding-bottom: 0 !important;
+}
+
+#previewPopup .previewListItem-sideBySide .previewItemTitle .actionSheetItemText {
+    font-size: 1.3em;
+}
+
+/* The description is 1pt smaller than the text around it. It fills the space its layout leaves it: its size
+   containment keeps its text from stretching the row. The script counts the lines that fit there, and the text
+   stops after them with an ellipsis. */
+#previewPopup .previewMediaItem .previewItemDescription {
+    grid-area: description;
+}
+
+#previewPopup .previewListItem-expanded .previewItemDescription {
+    align-self: stretch;
+    contain: size;
+    display: -webkit-box;
+    -webkit-box-orient: vertical;
+    -webkit-line-clamp: var(--previewDescriptionLines, 3);
+    overflow: hidden;
+    /* The clamp ends the last line that fits with the ellipsis, but would leave part of the next line showing */
+    clip-path: inset(0 0 calc(100% - var(--previewDescriptionLines, 3) * 1lh) 0);
+    margin: 0.25rem 0 0 0.5em;
+    font-size: calc(1em - 1pt);
+    line-height: 1.4;
+}
+
+/* The info is one line; its position and width are locked so that no theme can change them */
+#previewPopup .previewMediaItem .itemMiscInfo.previewItemDetails {
+    grid-area: details;
     max-width: none !important;
     position: relative !important;
     top: auto !important;
@@ -163,29 +363,136 @@
     right: auto !important;
     bottom: auto !important;
     transform: none !important;
-    margin-left: 1em !important;
-    margin-top: 0 !important;
+    margin: 0 !important;
+    min-width: 0;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+    column-gap: 1em;
 }
+
+#previewPopup .previewMediaItem .previewItemDetails > * {
+    margin-right: 0;
+}
+
+/* Beside the quick actions, the info keeps its items 0.75em apart to stay on one line */
+#previewPopup .previewListItem-expanded:not(.previewListItem-sideBySide) .itemMiscInfo.previewItemDetails {
+    align-self: end;
+    justify-content: end;
+    column-gap: 0.75em;
+    margin-bottom: 0.1em !important;
+}
+
+#previewPopup .previewListItem-sideBySide .itemMiscInfo.previewItemDetails {
+    justify-content: start;
+    margin-left: 0.5em !important;
+}
+
+/* Quick actions take the space between them, so no click falls through a gap */
+#previewPopup .previewQuickActionContainer {
+    grid-area: actions;
+    margin-left: auto;
+    margin-right: -0.5em;
+}
+
+#previewPopup .previewQuickActionContainer .paper-icon-button-light {
+    margin-left: 0;
+    margin-right: 0;
+    padding-left: 0.846em;
+    padding-right: 0.846em;
+}
+
+#previewPopup .previewQuickActionContainer button:disabled {
+    opacity: 0.3;
+    cursor: default;
+}
+
+/* Beside the info they are about 23% smaller, and the row only as tall as their icons */
+#previewPopup .previewListItem-expanded:not(.previewListItem-sideBySide) .previewQuickActionContainer {
+    align-self: end;
+    margin-left: 0;
+}
+
+#previewPopup .previewListItem-expanded:not(.previewListItem-sideBySide) .previewQuickActionContainer .paper-icon-button-light {
+    font-size: 0.765em;
+    padding-top: 0;
+    padding-bottom: 0;
+}
+
+/* No circle behind a hovered or pressed button: its icon fades to the accent color and turns bolder, in 80ms.
+   Browsers don't animate the stroke width itself, so it follows a registered property, which they do. */
+@property --previewGlyphStroke {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
+#previewPopup .paper-icon-button-light {
+    transition: 80ms;
+}
+
+#previewPopup .paper-icon-button-light > .material-icons {
+    -webkit-text-stroke: var(--previewGlyphStroke) currentColor;
+    transition: --previewGlyphStroke 80ms;
+}
+
+#previewPopup .paper-icon-button-light:active:not(:disabled) {
+    background-color: transparent;
+}
+
+#previewPopup .paper-icon-button-light:active:not(:disabled) > .material-icons {
+    --previewGlyphStroke: 0.04em;
+}
+
+@media (hover: hover) and (pointer: fine) {
+    #previewPopup .paper-icon-button-light:hover:not(:disabled) {
+        background-color: transparent;
+    }
+
+    #previewPopup .paper-icon-button-light:hover:not(:disabled) > .material-icons {
+        --previewGlyphStroke: 0.04em;
+    }
+}
+
+.previewGroupListItemTitle {
+    width: 100%;
+}
+
+.previewGroupListItemTitle .listItemBody {
+    min-width: 0;
+}
+
+.previewGroupListItemTitle .actionSheetItemText {
+    display: block;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
 .blur {
     filter: blur(6px);
     transition: filter 0.3s ease;
     display: inline-block;
 }
+
 .blur:hover {
     filter: blur(0);
 }
+
 .previewItemImageCard .blur {
     filter: blur(32px);
 }
+
 .previewItemImageCard:hover .blur {
     filter: blur(0);
 }
+
 .previewScrollSpinner {
     display: flex;
     justify-content: center;
     align-items: center;
     padding: 1em 0;
 }
+
 .previewScrollSpinner .docspinner {
     position: relative !important;
     top: auto !important;
@@ -195,10 +502,14 @@
     height: 1.95em !important;
     z-index: auto !important;
 }
+
 .previewVersionRow {
+    margin-left: auto;
+    margin-right: -0.5em;
     align-items: center;
     gap: 0.3em;
 }
+
 .previewVersionSelect {
     width: auto;
     max-width: 14em;
@@ -211,13 +522,16 @@
     text-overflow: ellipsis;
     cursor: pointer;
 }
+
 .previewVersionPlayButton.paper-icon-button-light {
     margin: 0 0.29em 0 0;
     padding: 0.1em 0.556em 0.1em 0.1em;
 }
+
 .previewVersionPlayButton.paper-icon-button-light > .material-icons {
     font-size: 1.3em;
 }
+
 .previewVersionPlayButton:disabled {
     opacity: 0.3;
     cursor: default;

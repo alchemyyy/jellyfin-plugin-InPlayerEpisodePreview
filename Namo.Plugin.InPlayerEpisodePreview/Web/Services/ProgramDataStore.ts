@@ -23,7 +23,7 @@ export class ProgramDataStore {
         this._programData = {
             activeMediaSourceId: '',
             activeGroupId: '',
-            boxSetName: '',
+            containerName: '',
             type: undefined,
             groups: [],
             pluginSettings: DefaultPluginSettings,
@@ -59,12 +59,12 @@ export class ProgramDataStore {
         this._programData.type = type
     }
 
-    public get boxSetName(): string {
-        return this._programData.boxSetName
+    public get containerName(): string {
+        return this._programData.containerName
     }
 
-    public set boxSetName(boxSetName: string) {
-        this._programData.boxSetName = boxSetName
+    public set containerName(containerName: string) {
+        this._programData.containerName = containerName
     }
 
     public get groups(): Group[] {

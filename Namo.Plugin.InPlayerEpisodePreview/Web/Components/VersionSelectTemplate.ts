@@ -97,11 +97,12 @@ export class VersionSelectTemplate extends BaseTemplate {
         this.getElement()?.remove()
     }
 
+    // Looked up within its row, which works before the row's item joins the page
     private get select(): HTMLSelectElement {
-        return document.getElementById(this.selectId) as HTMLSelectElement
+        return this.getElement()?.querySelector<HTMLSelectElement>(`#${this.selectId}`)
     }
 
     private get button(): HTMLButtonElement {
-        return document.getElementById(this.buttonId) as HTMLButtonElement
+        return this.getElement()?.querySelector<HTMLButtonElement>(`#${this.buttonId}`)
     }
 }

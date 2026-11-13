@@ -1,9 +1,10 @@
 import {BaseTemplate} from "./BaseTemplate";
 import {ProgramDataStore} from "../Services/ProgramDataStore";
-import {ItemType} from "../Models/ItemType";
 import {Group} from "../Models/PreviewData/Group";
 import {renderWatchedCountInto} from "../Services/DataFetcher";
 
+// The popup's header: the group (season) shown, or the container (series) where the style shows that instead. The
+// container title comes first so the style can hide the group title after it.
 export class PopupTitleTemplate extends BaseTemplate {
     constructor(container: HTMLElement, positionAfterIndex: number, private programDataStore: ProgramDataStore) {
         super(container, positionAfterIndex)
@@ -14,7 +15,8 @@ export class PopupTitleTemplate extends BaseTemplate {
         return `
             <div id="${this.getElementId()}" class="listItem previewPopupTitle">
                 <span id="popupTitleSwitchIcon" class="actionsheetMenuItemIcon listItemIcon listItemIcon-transparent material-icons keyboard_backspace ${this.programDataStore.groups.length > 1 ? '' : 'hide'}"></span>
-                <h1 class="actionSheetTitle"></h1>
+                <h1 class="actionSheetTitle previewPopupContainerTitle"></h1>
+                <h1 class="actionSheetTitle previewPopupGroupTitle"></h1>
                 ${this.programDataStore.pluginSettings.ShowWatchedCount ? '<div class="previewGroupWatchedCount"></div>' : ''}
             </div>
         `
@@ -26,9 +28,15 @@ export class PopupTitleTemplate extends BaseTemplate {
     }
 
     public setText(text: string) {
-        const title = this.getElement().querySelector('h1')
-        title.innerText = text
-        title.title = text
+        this.setHeading('.previewPopupGroupTitle', text)
+    }
+
+    public setContainerText(text: string) {
+        this.setHeading('.previewPopupContainerTitle', text)
+    }
+
+    public isSwitchIcon(target: EventTarget | null): boolean {
+        return !!this.getElement().querySelector('#popupTitleSwitchIcon')?.contains(target as Node)
     }
 
     public setSwitchable(switchable: boolean) {
@@ -41,12 +49,12 @@ export class PopupTitleTemplate extends BaseTemplate {
     }
     
     public setVisible(isVisible: boolean) {
-        const renderedElement = this.getElement()
-        if (isVisible) {
-            renderedElement.classList.remove('hide');
-            return
-        }
-        
-        renderedElement.classList.add('hide');
+        this.getElement().classList.toggle('hide', !isVisible)
+    }
+
+    private setHeading(selector: string, text: string) {
+        const heading = this.getElement().querySelector<HTMLElement>(selector)
+        heading.textContent = text
+        heading.title = text
     }
 }

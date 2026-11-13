@@ -15,8 +15,11 @@ import {GroupItemsResult} from "./Models/PreviewData/GroupItemsResult";
 import {PreviewItem} from "./Models/PreviewData/PreviewItem";
 import {activateSpinner, spinnerHtml} from "./Components/Spinner";
 import {setItemOverlayActive, updateItemProgressDom} from "./Components/ListElementTemplate";
-import {updateEndTimeDisplay} from "./Components/ItemDetails";
 import {carryPositionOver, getSelectedVersionRunTimeTicks, isPreviewingOtherVersion} from "./Components/VersionSelectTemplate";
+import {GroupSidebarTemplate} from "./Components/GroupSidebarTemplate";
+import {closePreviewPopup} from "./Services/PreviewPopup";
+import {resetDescriptionClamp} from "./Services/DescriptionClamp";
+import {attachSmoothWheelScrolling} from "./Services/SmoothWheelScrolling";
 
 import './Styles/Styles.css'
 
@@ -87,6 +90,15 @@ initialize()
 
 const SEARCH_COLLECTIONS_GROUP_NAME = 'Search Collections/Playlists'
 
+// The popup shows the list of groups in place of the items (where it has no room for the sidebar)
+const GROUP_VIEW_CLASS = 'previewPopup-groupView'
+// The popup has several groups to switch between, which the sidebar lists where it has room
+const MULTI_GROUP_CLASS = 'previewPopup-multiGroup'
+// Share of the browser's scroll distance the lists scroll per wheel step; twice that while every item is expanded,
+// as those rows are several times taller
+const WHEEL_SENSITIVITY = 0.38
+const EXPANDED_WHEEL_SENSITIVITY = 2 * WHEEL_SENSITIVITY
+
 const videoPaths: string[] = ['/video']
 let previousRoutePath: string = null
 let previewContainerLoaded: boolean = false
@@ -119,7 +131,7 @@ function waitForButtonsContainer(onReady: () => void): void {
 
 document.addEventListener('viewshow', viewShowEventHandler)
 window.addEventListener('popstate', viewShowEventHandler)
-window.addEventListener('popstate', () => document.getElementById('previewPopup')?.remove())
+window.addEventListener('popstate', closePreviewPopup)
 
 function getActiveRatingButton(): Element | null {
     return getActiveButtonsBar()?.querySelector('.btnUserRating.autoSize.paper-icon-button-light') ?? null
@@ -191,23 +203,11 @@ function onVideoTimeUpdate(this: HTMLVideoElement): void {
     if (isPreviewingOtherVersion(itemId)) {
         const previewedItem = carryPositionOver({ ...updatedItem, RunTimeTicks: getSelectedVersionRunTimeTicks(itemId) ?? updatedItem.RunTimeTicks }, positionTicks)
         updateItemProgressDom(itemId, previewedItem.UserData.PlayedPercentage)
-        updateEndTimeDisplay(previewedItem)
     } else {
         updateItemProgressDom(itemId, playedPercentage)
-        updateEndTimeDisplay(updatedItem)
         if (played !== item.UserData.Played) updateBlurDom(programDataStore, itemId, played)
     }
     adjustWatchedCount(programDataStore, item, item.UserData.Played, played, item.UserData.PlaybackPositionTicks, positionTicks)
-}
-
-function onVideoRateChange(): void {
-    document.querySelectorAll<HTMLElement>('.endsAt[data-item-id]').forEach(element => {
-        const item = programDataStore.getItemById(element.dataset.itemId)
-        if (!item) return
-        updateEndTimeDisplay(isPreviewingOtherVersion(item.Id)
-            ? carryPositionOver({ ...item, RunTimeTicks: getSelectedVersionRunTimeTicks(item.Id) ?? item.RunTimeTicks }, item.UserData.PlaybackPositionTicks)
-            : item)
-    })
 }
 
 // Tracks which BoxSet/Playlist details page (if any) was visited immediately before navigating into playback
@@ -363,7 +363,6 @@ function viewShowEventHandler(): void {
             previewButton.render(previewButtonClickHandler)
             const videoElement = document.querySelector<HTMLVideoElement>('video.htmlvideoplayer')
             videoElement?.addEventListener('timeupdate', onVideoTimeUpdate)
-            videoElement?.addEventListener('ratechange', onVideoRateChange)
             videoElement?.addEventListener('emptied', onVideoEmptied)
         }
 
@@ -440,7 +439,7 @@ function viewShowEventHandler(): void {
                 programDataStore.groups = groups
                 programDataStore.markGroupsFetched()
                 programDataStore.type = ItemType[itemType as keyof typeof ItemType]
-                programDataStore.boxSetName = containerName ?? ''
+                programDataStore.containerName = containerName ?? ''
 
                 const PAGE_SIZE = programDataStore.pluginSettings.EpisodePageSize
                 const pageOfActiveEpisode = Math.floor(activeItemIndex / PAGE_SIZE)
@@ -488,7 +487,7 @@ function viewShowEventHandler(): void {
                 await doPreviewButtonClick()
             } catch (ex: unknown) {
                 logger.error("Couldn't open preview popup", ex)
-                document.getElementById('previewPopup')?.remove()
+                closePreviewPopup()
             } finally {
                 previewButtonLoading = false
             }
@@ -506,10 +505,35 @@ function viewShowEventHandler(): void {
                 }
             }
             
-            const dialogContainer: DialogContainerTemplate = new DialogContainerTemplate(document.body, document.body.children.length - 1)
-            dialogContainer.render()
+            const popup: DialogContainerTemplate = new DialogContainerTemplate(document.body)
+            popup.render()
+            const dialog: HTMLElement = popup.dialog
+            const contentDiv: HTMLElement = popup.content
+            const sidebarElement: HTMLElement = popup.sidebar
+            // The header shows at once; it does nothing until the item's data is there
+            let ready = false
 
-            const contentDiv: HTMLElement = document.getElementById('popupContentContainer')
+            attachSmoothWheelScrolling(dialog, (scroller: HTMLElement): number =>
+                scroller === contentDiv && programDataStore.pluginSettings.ExpandAllItems && !dialog.classList.contains(GROUP_VIEW_CLASS)
+                    ? EXPANDED_WHEEL_SENSITIVITY
+                    : WHEEL_SENSITIVITY)
+
+            const popupTitle: PopupTitleTemplate = new PopupTitleTemplate(dialog, -1, programDataStore)
+            popupTitle.render((e: MouseEvent) => {
+                e.stopPropagation()
+                if (!ready) return
+
+                // The group list's back arrow closes the popup
+                if (dialog.classList.contains(GROUP_VIEW_CLASS)) {
+                    if (popupTitle.isSwitchIcon(e.target)) closePreviewPopup()
+                    return
+                }
+
+                // Beside the sidebar, the header opens nothing
+                if (!canSwitchGroups() || sidebarElement.getClientRects().length) return
+                void showGroupList()
+            })
+            const sidebar = new GroupSidebarTemplate(sidebarElement, (group: Group) => void showGroup(group))
 
             const itemId = getLatestUserRatingItemId()
 
@@ -542,7 +566,7 @@ function viewShowEventHandler(): void {
                 programDataStore.groups = groups
                 programDataStore.markGroupsFetched()
                 programDataStore.type = ItemType[itemType as keyof typeof ItemType]
-                programDataStore.boxSetName = containerName ?? ''
+                programDataStore.containerName = containerName ?? ''
                 activeGroupId = fetchedActiveGroupId
 
                 // Load a 3-page window (page of the active episode, plus one page before and after)
@@ -554,10 +578,13 @@ function viewShowEventHandler(): void {
                 initialPage = await loadGroupItems(activeGroupId, initialWindowStartIndex, initialWindowLimit)
             }
 
+            // Closed while the data loaded
+            if (!dialog.isConnected) return
+
             programDataStore.activeMediaSourceId = itemId
             programDataStore.activeGroupId = activeGroupId
 
-            contentDiv.innerHTML = '' // remove the loading spinner
+            contentDiv.replaceChildren() // remove the loading spinner
             const viewToken = programDataStore.beginNewView()
             
             const isStandaloneMovie = programDataStore.type === ItemType.Movie
@@ -580,18 +607,44 @@ function viewShowEventHandler(): void {
                 }).finally(() => { collectionsSearchDone = true })
                 : Promise.resolve()
 
-            const canSwitchGroups = (): boolean => programDataStore.type !== ItemType.Movie || programDataStore.pluginSettings.SearchContainingCollections
+            popupTitle.setSwitchable(canSwitchGroups())
+            popupTitle.setVisible(canSwitchGroups())
+            popupTitle.setContainerText(programDataStore.containerName)
+            updateGroups()
+            void collectionsSearch.then(() => {
+                if (dialog.isConnected) updateGroups()
+            })
+            if (programDataStore.activeGroup) showGroupTitle(programDataStore.activeGroup)
+            ready = true
 
-            const popupTitle: PopupTitleTemplate = new PopupTitleTemplate(document.getElementById('popupFocusContainer'), -1, programDataStore)
-            popupTitle.render(async (e: MouseEvent) => {
-                e.stopPropagation()
-                if (!canSwitchGroups()) return
+            await listElementFactory.createLazyItemList(contentDiv, (startIndex) => loadGroupItems(activeGroupId, startIndex), viewToken, initialPage, initialWindowStartIndex, itemId)
 
-                popupTitle.setVisible(false);
-                const contentDiv: HTMLElement = document.getElementById('popupContentContainer')
-                contentDiv.innerHTML = ''
+            function canSwitchGroups(): boolean {
+                return programDataStore.type !== ItemType.Movie || programDataStore.pluginSettings.SearchContainingCollections
+            }
 
-                listElementFactory.createGroupElements(programDataStore.groups, contentDiv, programDataStore.activeGroup.indexNumber, popupTitle, loadGroupItems)
+            // The sidebar lists the groups while there are several to switch between
+            function updateGroups(): void {
+                dialog.classList.toggle(MULTI_GROUP_CLASS, canSwitchGroups() && programDataStore.groups.length > 1)
+                sidebar.render(programDataStore.groups, programDataStore.activeGroupId)
+            }
+
+            function showGroupTitle(group: Group): void {
+                popupTitle.setText(group.groupName ?? '')
+                popupTitle.setWatchedCount(group)
+                if (programDataStore.pluginSettings.ShowWatchedCount && group.playedItemCount === UNKNOWN_WATCHED_COUNT) {
+                    listElementFactory.ensureGroupWatchedCount(group)
+                        .then(updated => popupTitle.setWatchedCount(updated))
+                        .catch((ex: unknown) => logger.error(`Couldn't load watched count for group ${group.groupId}`, ex))
+                }
+            }
+
+            // Where there is no room for the sidebar, the header opens the list of groups in place of the items
+            async function showGroupList(): Promise<void> {
+                dialog.classList.add(GROUP_VIEW_CLASS)
+                contentDiv.replaceChildren()
+                resetDescriptionClamp()
+                listElementFactory.createGroupElements(programDataStore.groups, contentDiv, programDataStore.activeGroupId, (group: Group) => void showGroup(group))
                 const groupViewToken = programDataStore.currentViewToken
 
                 if (collectionsSearchDone) return
@@ -607,27 +660,33 @@ function viewShowEventHandler(): void {
                 if (!programDataStore.isCurrentView(groupViewToken)) return
 
                 spinner.remove()
-                contentDiv.innerHTML = ''
-                listElementFactory.createGroupElements(programDataStore.groups, contentDiv, programDataStore.activeGroup.indexNumber, popupTitle, loadGroupItems)
-            })
-            popupTitle.setSwitchable(canSwitchGroups())
-            popupTitle.setVisible(canSwitchGroups())
-
-            await listElementFactory.createLazyItemList(contentDiv, (startIndex) => loadGroupItems(activeGroupId, startIndex), viewToken, initialPage, initialWindowStartIndex)
-            popupTitle.setText(programDataStore.activeGroup?.groupName ?? '')
-            if (programDataStore.activeGroup) popupTitle.setWatchedCount(programDataStore.activeGroup)
-            if (programDataStore.pluginSettings.ShowWatchedCount && programDataStore.activeGroup?.playedItemCount === UNKNOWN_WATCHED_COUNT) {
-                listElementFactory.ensureGroupWatchedCount(programDataStore.activeGroup)
-                    .then(updated => popupTitle.setWatchedCount(updated))
-                    .catch((ex: unknown) => logger.error(`Couldn't load watched count for group ${programDataStore.activeGroup?.groupId}`, ex))
+                contentDiv.replaceChildren()
+                listElementFactory.createGroupElements(programDataStore.groups, contentDiv, programDataStore.activeGroupId, (group: Group) => void showGroup(group))
             }
 
-            // scroll to the item that is currently playing
-            const activeItem = contentDiv.querySelector('.selectedListItem') 
-            if (!activeItem) {
-                logger.error("Couldn't find active media source element in preview list. This should never happen", programDataStore)
+            // Shows a group's items, from the sidebar or the list of groups
+            async function showGroup(group: Group): Promise<void> {
+                programDataStore.activeGroupId = group.groupId
+                dialog.classList.remove(GROUP_VIEW_CLASS)
+                sidebar.setActive(group.groupId)
+                showGroupTitle(group)
+                contentDiv.replaceChildren()
+                resetDescriptionClamp()
+                const groupViewToken = programDataStore.beginNewView()
+
+                const cached = !programDataStore.isGroupsCacheExpired
+                    ? programDataStore.groups.find(g => g.groupId === group.groupId)
+                    : undefined
+                const cachedPage: GroupItemsResult | undefined = cached?.loadedStartIndex !== undefined
+                    ? { items: [...cached.items], totalRecordCount: cached.loadedTotalRecordCount ?? cached.items.length }
+                    : undefined
+
+                try {
+                    await listElementFactory.createLazyItemList(contentDiv, (startIndex) => loadGroupItems(group.groupId, startIndex), groupViewToken, cachedPage, cached?.loadedStartIndex ?? 0, programDataStore.activeMediaSourceId)
+                } catch (ex: unknown) {
+                    logger.error(`Couldn't load items for group ${group.groupId}`, ex)
+                }
             }
-            activeItem?.parentElement.scrollIntoView()
         }
     }
     function unloadVideoView(): void {
@@ -636,7 +695,6 @@ function viewShowEventHandler(): void {
         // Clear old data and reset previewContainerLoaded flag
         const videoElement = document.querySelector<HTMLVideoElement>('video.htmlvideoplayer')
         videoElement?.removeEventListener('timeupdate', onVideoTimeUpdate)
-        videoElement?.removeEventListener('ratechange', onVideoRateChange)
         videoElement?.removeEventListener('emptied', onVideoEmptied)
         stopWaitingForItemSwitch()
         lastTrackedPositionSecond = -1
@@ -649,7 +707,7 @@ function viewShowEventHandler(): void {
         buttonsContainerObserver?.disconnect()
         buttonsContainerObserver = null
 
-        document.getElementById('previewPopup')?.remove()
+        closePreviewPopup()
         document.querySelectorAll('#popupPreviewButton').forEach(element => element.remove())
 
         previewContainerLoaded = false // Reset flag when unloading
