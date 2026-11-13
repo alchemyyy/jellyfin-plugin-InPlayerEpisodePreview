@@ -1,103 +1,45 @@
 using System.Reflection;
 using System.Text.RegularExpressions;
-using MediaBrowser.Common.Net;
-using Microsoft.Extensions.Logging;
-using Namo.Plugin.InPlayerEpisodePreview.Models;
 
 namespace Namo.Plugin.InPlayerEpisodePreview.Helpers;
 
-public static class IndexHtmlInjector
+/// <summary>
+/// Builds the plugin's script tag and puts it into Jellyfin Web's page.
+/// </summary>
+public static partial class IndexHtmlInjector
 {
-    private static readonly ILogger<InPlayerEpisodePreviewPlugin> Logger = InPlayerEpisodePreviewPlugin.Instance.Logger;
-    private const string ScriptTagRegex = "<script plugin=\"InPlayerEpisodePreview\".*?></script>";
+    private const string BodyEndTag = "</body>";
 
-    public static string FileTransformer(PatchRequestPayload payload)
+    private static readonly string VersionTag = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0.0";
+
+    /// <summary>
+    /// Removes every existing script tag of the plugin from the page and inserts the current one before the last <c>&lt;/body&gt;</c>.
+    /// </summary>
+    /// <param name="contents">The served page.</param>
+    /// <param name="baseUrl">The server base URL, with or without slashes.</param>
+    /// <returns>The rewritten page, or <c>null</c> when the page has no body end tag.</returns>
+    public static string? Inject(string contents, string? baseUrl)
     {
-        Logger.LogDebug("Attempting to inject script by using FileTransformation plugin.");
-        
-        string scriptElement = GetScriptElement();
-        string indexContents = payload.Contents!;
-        
-        // Replace old script tag
-        indexContents = Regex.Replace(indexContents, ScriptTagRegex, "");
-        // Inject new script tag
-        string regex = Regex.Replace(indexContents, "(</body>)", $"{scriptElement}$1");
-        
-        return regex;
+        if (contents.LastIndexOf(BodyEndTag, StringComparison.OrdinalIgnoreCase) < 0)
+            return null;
+
+        string cleaned = ScriptTagRegex().Replace(contents, string.Empty);
+        int bodyEnd = cleaned.LastIndexOf(BodyEndTag, StringComparison.OrdinalIgnoreCase);
+        return bodyEnd < 0 ? null : cleaned.Insert(bodyEnd, GetScriptElement(baseUrl));
     }
 
-    public static void Direct()
+    /// <summary>
+    /// Builds the plugin's script tag.
+    /// </summary>
+    /// <param name="baseUrl">The server base URL, with or without slashes.</param>
+    /// <returns>The script element.</returns>
+    public static string GetScriptElement(string? baseUrl)
     {
-        Logger.LogDebug("Attempting to inject script by changing file directly.");
-
-        var applicationPaths = InPlayerEpisodePreviewPlugin.Instance.ViewableApplicationPaths;
-
-        if (string.IsNullOrWhiteSpace(applicationPaths.WebPath))
-            return;
-
-        var indexFile = Path.Combine(applicationPaths.WebPath, "index.html");
-        if (!File.Exists(indexFile))
-            return;
-
-        string indexContents = File.ReadAllText(indexFile);
-        string scriptElement = GetScriptElement();
-
-        if (indexContents.Contains(scriptElement))
-        {
-            Logger.LogDebug("Found client script injected in {0}", indexFile);
-            return;
-        }
-
-        Logger.LogDebug("Attempting to inject preview script code in {0}", indexFile);
-
-        // Replace old script
-        indexContents = Regex.Replace(indexContents, ScriptTagRegex, "");
-
-        // Insert script last in body
-        int bodyClosing = indexContents.LastIndexOf("</body>", StringComparison.Ordinal);
-        if (bodyClosing == -1)
-        {
-            Logger.LogWarning("Could not find closing body tag in {0}", indexFile);
-            return;
-        }
-        
-        indexContents = indexContents.Insert(bodyClosing, scriptElement);
-        try
-        {
-            File.WriteAllText(indexFile, indexContents);
-            Logger.LogDebug("Finished injecting preview script code in {0}", indexFile);
-        }
-        catch (Exception e)
-        {
-            Logger.LogError("Encountered exception while writing to {0}: {1}", indexFile, e);
-        }
+        string trimmed = baseUrl?.Trim().Trim('/') ?? string.Empty;
+        string basePath = trimmed.Length == 0 ? string.Empty : "/" + trimmed;
+        return $"<script plugin=\"InPlayerEpisodePreview\" version=\"{VersionTag}\" src=\"{basePath}/InPlayerPreview/ClientScript?v={ClientScript.Hash}\" defer></script>";
     }
 
-    private static string GetScriptElement()
-    {
-        NetworkConfiguration networkConfiguration =
-            InPlayerEpisodePreviewPlugin.Instance.ServerConfigurationManager.GetNetworkConfiguration();
-
-        string basePath = "";
-
-        // Get base path from network config
-        try
-        {
-            var configType = networkConfiguration.GetType();
-            var basePathField = configType.GetProperty("BaseUrl");
-            var confBasePath = basePathField?.GetValue(networkConfiguration)?.ToString()?.Trim('/');
-
-            if (!string.IsNullOrEmpty(confBasePath))
-                basePath = $"/{confBasePath}";
-        }
-        catch (Exception e)
-        {
-            Logger.LogError("Unable to get base path from config, using '/': {0}", e);
-        }
-
-        string versionTag = Assembly.GetExecutingAssembly().GetName().Version?.ToString() ?? "1.0.0.0";
-        
-        return
-            $"<script plugin=\"InPlayerEpisodePreview\" version=\"{versionTag}\" src=\"{basePath}/InPlayerPreview/ClientScript?v={ClientScript.Hash}\" defer></script>";
-    }
+    [GeneratedRegex("<script plugin=\"InPlayerEpisodePreview\".*?></script>", RegexOptions.CultureInvariant)]
+    private static partial Regex ScriptTagRegex();
 }
