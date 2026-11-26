@@ -2,19 +2,35 @@
 import {Endpoints} from "../Endpoints";
 import {ItemVersionsResult} from "../Models/PreviewData/ItemVersion";
 
+const PLAY_MESSAGE_TYPE = 'Play'
+
 export class PlaybackHandler {
     constructor(private logger: Logger) { }
 
-    async play(itemId: string, startPositionTicks: number, mediaSourceId?: string): Promise<void | Response> {
+    // Jellyfin Web plays an item when its websocket brings a Play command. Sent through the server, the command goes to
+    // the most recently active websocket of the user's session, and every tab of a browser shares that session, so the
+    // item could start in another tab. Jellyfin Web 12 hands each websocket message to the handlers subscribed to its
+    // type: given the command directly, its Play handler starts the item in this tab. Older web clients take the
+    // command through the server.
+    async play(itemId: string, startPositionTicks: number, mediaSourceId?: string): Promise<void> {
+        const playHandlers = ApiClient._sdk?.webSocket?.subscriptions?.get(PLAY_MESSAGE_TYPE)
         try {
+            if (playHandlers?.length) {
+                const message: WebSocketMessage = {
+                    MessageType: PLAY_MESSAGE_TYPE,
+                    Data: { ItemIds: [itemId], PlayCommand: 'PlayNow', StartPositionTicks: startPositionTicks, MediaSourceId: mediaSourceId }
+                }
+                for (const handler of [...playHandlers]) handler(message)
+                return
+            }
+
             const url = ApiClient.getUrl(`/${Endpoints.BASE}${Endpoints.PLAY_MEDIA}`
                 .replace('{itemId}', itemId)
                 .replace('{ticks}', startPositionTicks.toString()),
                 mediaSourceId ? { mediaSourceId } : undefined)
-
-            return await ApiClient.ajax({ type: 'GET', url })
+            await ApiClient.ajax({ type: 'GET', url })
         } catch (ex) {
-            return this.logger.error(`Couldn't start the playback of an item`, ex)
+            this.logger.error(`Couldn't start the playback of an item`, ex)
         }
     }
 

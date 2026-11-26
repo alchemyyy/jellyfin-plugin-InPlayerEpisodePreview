@@ -1,7 +1,7 @@
 import {resetDescriptionClamp} from "./DescriptionClamp"
 
 export const PREVIEW_POPUP_ID = 'previewPopup'
-const PREVIEW_BUTTON_ID = 'popupPreviewButton'
+export const PREVIEW_BUTTON_ID = 'popupPreviewButton'
 // Room between the popup's bottom edge and the player's timeline, in pixels
 const TIMELINE_GAP_PX = 4
 

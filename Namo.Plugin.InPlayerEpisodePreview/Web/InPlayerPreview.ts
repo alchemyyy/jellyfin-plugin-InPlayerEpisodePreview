@@ -17,7 +17,7 @@ import {activateSpinner, spinnerHtml} from "./Components/Spinner";
 import {setItemOverlayActive, updateItemProgressDom} from "./Components/ListElementTemplate";
 import {carryPositionOver, getSelectedVersionRunTimeTicks, isPreviewingOtherVersion} from "./Components/VersionSelectTemplate";
 import {GroupSidebarTemplate} from "./Components/GroupSidebarTemplate";
-import {closePreviewPopup} from "./Services/PreviewPopup";
+import {closePreviewPopup, PREVIEW_BUTTON_ID} from "./Services/PreviewPopup";
 import {resetDescriptionClamp} from "./Services/DescriptionClamp";
 import {attachSmoothWheelScrolling} from "./Services/SmoothWheelScrolling";
 
@@ -210,6 +210,18 @@ function onVideoTimeUpdate(this: HTMLVideoElement): void {
     adjustWatchedCount(programDataStore, item, item.UserData.Played, played, item.UserData.PlaybackPositionTicks, positionTicks)
 }
 
+// A video element goes with its player, which can change without the page changing, so the progress follows the events
+// of whichever player video plays. Media events do not bubble; the document sees them on their way to their element.
+const PLAYER_VIDEO_SELECTOR = 'video.htmlvideoplayer'
+const isPlayerVideo = (target: EventTarget | null): target is HTMLVideoElement =>
+    target instanceof HTMLVideoElement && target.matches(PLAYER_VIDEO_SELECTOR) && !!document.getElementById(PREVIEW_BUTTON_ID)
+document.addEventListener('timeupdate', (event: Event): void => {
+    if (isPlayerVideo(event.target)) onVideoTimeUpdate.call(event.target)
+}, true)
+document.addEventListener('emptied', (event: Event): void => {
+    if (isPlayerVideo(event.target)) onVideoEmptied()
+}, true)
+
 // Tracks which BoxSet/Playlist details page (if any) was visited immediately before navigating into playback
 const DETAILS_ROUTE_PATH: string = '/details'
 const DASHBOARD_ROUTE_PATH: string = '/home'
@@ -361,9 +373,6 @@ function viewShowEventHandler(): void {
 
             previewButton = new PreviewButtonTemplate(parent, index)
             previewButton.render(previewButtonClickHandler)
-            const videoElement = document.querySelector<HTMLVideoElement>('video.htmlvideoplayer')
-            videoElement?.addEventListener('timeupdate', onVideoTimeUpdate)
-            videoElement?.addEventListener('emptied', onVideoEmptied)
         }
 
         const fetchPreviewItemType = async (itemId: string): Promise<ItemType> => {
@@ -693,9 +702,6 @@ function viewShowEventHandler(): void {
         logger.debug("Unloading video view")
 
         // Clear old data and reset previewContainerLoaded flag
-        const videoElement = document.querySelector<HTMLVideoElement>('video.htmlvideoplayer')
-        videoElement?.removeEventListener('timeupdate', onVideoTimeUpdate)
-        videoElement?.removeEventListener('emptied', onVideoEmptied)
         stopWaitingForItemSwitch()
         lastTrackedPositionSecond = -1
 

@@ -486,6 +486,26 @@
     filter: blur(0);
 }
 
+/* The spacers that stand in for the items not loaded yet; a page loading shows its spinner at the loaded items' edge */
+.previewListSpacer {
+    position: relative;
+    flex: none;
+}
+
+.previewListSpacer > .previewScrollSpinner {
+    position: absolute;
+    left: 0;
+    right: 0;
+}
+
+.previewListSpacer:first-child > .previewScrollSpinner {
+    bottom: 0;
+}
+
+.previewListSpacer:last-child > .previewScrollSpinner {
+    top: 0;
+}
+
 .previewScrollSpinner {
     display: flex;
     justify-content: center;

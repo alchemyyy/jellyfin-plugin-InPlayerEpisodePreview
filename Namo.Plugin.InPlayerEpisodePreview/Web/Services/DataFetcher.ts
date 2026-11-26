@@ -11,9 +11,15 @@ type UserDataChangedEntry = {
     PlayedPercentage?: number
 }
 
-type WebSocketMessage = {
-    MessageType: string
-    Data: any
+const USER_DATA_CHANGED_MESSAGE_TYPE = 'UserDataChanged'
+
+type UserDataChangedData = {
+    UserId: string
+    UserDataList?: UserDataChangedEntry[]
+}
+
+function isUserDataChangedData(data: unknown): data is UserDataChangedData {
+    return typeof data === 'object' && data !== null && 'UserId' in data
 }
 
 export function renderWatchedCountInto(programDataStore: ProgramDataStore, element: HTMLElement, group: Group): void {
@@ -87,31 +93,39 @@ export function togglePlayedStateLocally(programDataStore: ProgramDataStore, ite
 
 export class DataFetcher {
     constructor(private programDataStore: ProgramDataStore) {
-        Events.on(ApiClient, 'message', (_event, message: WebSocketMessage): void => {
-            if (message.MessageType !== 'UserDataChanged') return
-            if (message.Data.UserId !== ApiClient.getCurrentUserId()) return
+        // Jellyfin Web 12 hands websocket messages to the handlers subscribed to their type; older web clients trigger
+        // them on the ApiClient
+        const onMessage = (message: WebSocketMessage): void => this.onUserDataChanged(message)
+        if (ApiClient.subscribe) {
+            ApiClient.subscribe([USER_DATA_CHANGED_MESSAGE_TYPE], onMessage)
+        } else {
+            Events.on(ApiClient, 'message', (_event, message: WebSocketMessage): void => onMessage(message))
+        }
+    }
 
-            const userDataList: UserDataChangedEntry[] = message.Data.UserDataList ?? []
-            for (const userData of userDataList) {
-                const item: PreviewItem = this.programDataStore.getItemById(userData.ItemId)
-                if (!item) continue
+    private onUserDataChanged(message: WebSocketMessage): void {
+        if (message.MessageType !== USER_DATA_CHANGED_MESSAGE_TYPE || !isUserDataChangedData(message.Data)) return
+        if (message.Data.UserId !== ApiClient.getCurrentUserId()) return
 
-                const wasPlayed = item.UserData.Played
-                const oldPlaybackPositionTicks = item.UserData.PlaybackPositionTicks
-                this.programDataStore.updateItem({
-                    ...item,
-                    UserData: {
-                        ...item.UserData,
-                        Played: userData.Played,
-                        IsFavorite: userData.IsFavorite,
-                        PlaybackPositionTicks: userData.PlaybackPositionTicks,
-                        PlayedPercentage: userData.PlayedPercentage
-                    }
-                })
+        for (const userData of message.Data.UserDataList ?? []) {
+            const item: PreviewItem = this.programDataStore.getItemById(userData.ItemId)
+            if (!item) continue
 
-                updateBlurDom(this.programDataStore, userData.ItemId, userData.Played)
-                adjustWatchedCount(this.programDataStore, item, wasPlayed, userData.Played, oldPlaybackPositionTicks, userData.PlaybackPositionTicks)
-            }
-        })
+            const wasPlayed = item.UserData.Played
+            const oldPlaybackPositionTicks = item.UserData.PlaybackPositionTicks
+            this.programDataStore.updateItem({
+                ...item,
+                UserData: {
+                    ...item.UserData,
+                    Played: userData.Played,
+                    IsFavorite: userData.IsFavorite,
+                    PlaybackPositionTicks: userData.PlaybackPositionTicks,
+                    PlayedPercentage: userData.PlayedPercentage
+                }
+            })
+
+            updateBlurDom(this.programDataStore, userData.ItemId, userData.Played)
+            adjustWatchedCount(this.programDataStore, item, wasPlayed, userData.Played, oldPlaybackPositionTicks, userData.PlaybackPositionTicks)
+        }
     }
 }

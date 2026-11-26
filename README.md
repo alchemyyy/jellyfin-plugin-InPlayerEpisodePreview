@@ -63,6 +63,11 @@ the plugin reaches the page, how its popup looks and behaves, and how fast it op
 - A press outside the popup closes it. A press on another of the player's buttons, or on a link or field, then does
   what it would, so the subtitles menu opens straight from the open popup; a press on the popup's own button, or
   anywhere else, such as on the video, only closes it. Escape closes it too.
+- While the popup is open, the player treats it as one of its dialogs: its controls stay up as the mouse moves, and the
+  wheel scrolls the popup's lists without changing the volume.
+- An episode picked in the popup plays in the same tab. The plugin used to ask the server to play it, and the server
+  sends that command to only one tab of the browser, the one that last talked to it, which could be another tab.
+  Jellyfin Web 12 now plays the episode itself; older web clients still go through the server.
 - The episode list is 28.8% of the window wide, but no narrower than 38rem unless the window is, and 60% of the window
   high, whether it lists episodes or seasons.
 - On a window wide enough for the list and an 11rem sidebar beside it, a show's seasons sit in that sidebar, the open

@@ -20,6 +20,24 @@ const preserveBackendOrderTypes: Set<ItemType> = new Set([ItemType.Playlist, Ite
 const FIRST_SLICE_SIZE = 6
 const SLICE_BUDGET_MS = 6
 
+// The list holds the loaded items between two spacers that stand in for the items not loaded yet, each the item count
+// times the height of an item, so the scrollbar spans the whole group from the start. Items going in shrink the spacer
+// they replace by their count.
+type ItemList = {
+    top: HTMLElement
+    bottom: HTMLElement
+    itemHeight: number
+}
+
+const SPACER_CLASS = 'previewListSpacer'
+
+function setSpacerCount(list: ItemList, spacer: HTMLElement, count: number): void {
+    spacer.dataset.count = String(Math.max(0, count))
+    spacer.style.height = `${Math.max(0, count) * list.itemHeight}px`
+}
+
+const spacerCount = (spacer: HTMLElement): number => Number(spacer.dataset.count ?? 0)
+
 export class ListElementFactory {
     constructor(private playbackHandler: PlaybackHandler, private programDataStore: ProgramDataStore, private logger: Logger) { }
 
@@ -75,19 +93,23 @@ export class ListElementFactory {
         return true
     }
 
-    private appendItems(items: PreviewItem[], parentDiv: HTMLElement, offset: number, viewToken: number): Promise<boolean> {
+    private appendItems(items: PreviewItem[], parentDiv: HTMLElement, offset: number, viewToken: number, list: ItemList): Promise<boolean> {
         const numbered = this.numberItems(items, offset)
         return this.renderInSlices(numbered.length, parentDiv, viewToken, false, (start, end) =>
-            this.insertItems(numbered.slice(start, end), parentDiv, fragment => parentDiv.appendChild(fragment)))
+            this.insertItems(numbered.slice(start, end), parentDiv, fragment => {
+                list.bottom.before(fragment)
+                setSpacerCount(list, list.bottom, spacerCount(list.bottom) - (end - start))
+            }))
     }
 
-    // Items above the visible ones keep these where they are: the list scrolls down by what each slice adds above
-    private prependItems(items: PreviewItem[], parentDiv: HTMLElement, offset: number, viewToken: number): Promise<boolean> {
+    // Items above the visible ones keep these where they are: the list scrolls by what each slice changes above them
+    private prependItems(items: PreviewItem[], parentDiv: HTMLElement, offset: number, viewToken: number, list: ItemList): Promise<boolean> {
         const numbered = this.numberItems(items, offset)
         return this.renderInSlices(numbered.length, parentDiv, viewToken, true, (start, end) =>
             this.insertItems(numbered.slice(start, end), parentDiv, fragment => {
                 const scrollHeightBefore = parentDiv.scrollHeight
-                parentDiv.prepend(fragment)
+                list.top.after(fragment)
+                setSpacerCount(list, list.top, spacerCount(list.top) - (end - start))
                 parentDiv.scrollTop += parentDiv.scrollHeight - scrollHeightBefore
             }))
     }
@@ -122,6 +144,7 @@ export class ListElementFactory {
         parentDiv: HTMLElement,
         loadPage: (startIndex: number) => Promise<GroupItemsResult>,
         viewToken: number,
+        list: ItemList,
         initialTotalLoaded: number,
         initialTotalRecordCount: number,
         initialLoadedStartIndex: number
@@ -137,7 +160,7 @@ export class ListElementFactory {
         const loadNextPage = async (): Promise<void> => {
             loadingForward = true
             const spinner = this.createSpinnerElement()
-            parentDiv.appendChild(spinner)
+            list.bottom.appendChild(spinner)
 
             try {
                 const { items, totalRecordCount: newTotalRecordCount } = await loadPage(totalLoaded)
@@ -148,9 +171,10 @@ export class ListElementFactory {
                 const offset = totalLoaded
                 totalLoaded += items.length
                 totalRecordCount = newTotalRecordCount
-                if (!await this.appendItems(this.sortItems(items), parentDiv, offset, viewToken)) return
+                if (!await this.appendItems(this.sortItems(items), parentDiv, offset, viewToken, list)) return
+                setSpacerCount(list, list.bottom, totalRecordCount - totalLoaded)
 
-                // The newly loaded page might still not fill the container, so re-check right away.
+                // The newly loaded page might still not reach the visible part of the list, so re-check right away.
                 checkScrollPosition()
             } catch (ex: unknown) {
                 this.logger.error(`Couldn't load next page of items (startIndex ${totalLoaded})`, ex)
@@ -162,10 +186,8 @@ export class ListElementFactory {
 
         const loadPreviousPage = async (): Promise<void> => {
             loadingBackward = true
-            const scrollHeightBeforeSpinner = parentDiv.scrollHeight
             const spinner = this.createSpinnerElement()
-            parentDiv.insertBefore(spinner, parentDiv.firstChild)
-            parentDiv.scrollTop += parentDiv.scrollHeight - scrollHeightBeforeSpinner
+            list.top.appendChild(spinner)
 
             const pageSize = this.programDataStore.pluginSettings.EpisodePageSize
             const newStartIndex = Math.max(0, loadedStartIndex - pageSize)
@@ -175,11 +197,11 @@ export class ListElementFactory {
                 // The view may have moved on (e.g. back to the group list) while this page was loading.
                 if (!this.programDataStore.isCurrentView(viewToken)) return
 
-                const scrollHeightBeforeRemoval = parentDiv.scrollHeight
                 spinner.remove()
-                parentDiv.scrollTop += parentDiv.scrollHeight - scrollHeightBeforeRemoval
+                // A page reaching into the loaded items gives only those before them
+                const newItems = this.sortItems(items).slice(0, loadedStartIndex - newStartIndex)
                 loadedStartIndex = newStartIndex
-                if (!await this.prependItems(this.sortItems(items), parentDiv, newStartIndex, viewToken)) return
+                if (!await this.prependItems(newItems, parentDiv, newStartIndex, viewToken, list)) return
 
                 checkScrollPosition()
             } catch (ex: unknown) {
@@ -190,19 +212,21 @@ export class ListElementFactory {
             }
         }
 
+        // A page loads once the spacer at either end of the loaded items comes near the visible part of the list
         const checkScrollPosition = (): void => {
             if (!this.programDataStore.isCurrentView(viewToken)) {
                 parentDiv.removeEventListener('scroll', checkScrollPosition)
                 return
             }
 
-            const nearBottom = parentDiv.scrollTop + parentDiv.clientHeight >= parentDiv.scrollHeight - SCROLL_TRIGGER_DISTANCE_PX
+            const box = parentDiv.getBoundingClientRect()
+            const nearBottom = list.bottom.getBoundingClientRect().top - box.bottom <= SCROLL_TRIGGER_DISTANCE_PX
             if (!loadingForward && totalLoaded < totalRecordCount && nearBottom) {
                 loadNextPage()
                 return
             }
 
-            const nearTop = parentDiv.scrollTop <= SCROLL_TRIGGER_DISTANCE_PX
+            const nearTop = box.top - list.top.getBoundingClientRect().bottom <= SCROLL_TRIGGER_DISTANCE_PX
             if (!loadingBackward && loadedStartIndex > 0 && nearTop) {
                 loadPreviousPage()
             }
@@ -228,10 +252,26 @@ export class ListElementFactory {
 
         const items = this.sortItems(firstPage.items)
         const focusIndex = Math.max(0, items.findIndex(item => item.Id === focusItemId))
-        if (!await this.appendItems(items.slice(focusIndex), parentDiv, initialOffset + focusIndex, viewToken)) return
-        if (!await this.prependItems(items.slice(0, focusIndex), parentDiv, initialOffset, viewToken)) return
+        const list: ItemList = { top: document.createElement('div'), bottom: document.createElement('div'), itemHeight: 0 }
+        list.top.className = list.bottom.className = SPACER_CLASS
+        parentDiv.append(list.top, list.bottom)
+        if (!await this.appendItems(items.slice(focusIndex), parentDiv, initialOffset + focusIndex, viewToken, list)) return
 
-        this.attachScrollPagination(parentDiv, loadPage, viewToken, initialOffset + items.length, firstPage.totalRecordCount, initialOffset)
+        // An item's height comes from those just added, without the expanded playing one where others are collapsed
+        const rendered = Array.from(parentDiv.querySelectorAll<HTMLElement>('.previewMediaItem'))
+        const typical = this.programDataStore.pluginSettings.ExpandAllItems
+            ? rendered
+            : rendered.filter(element => !element.classList.contains(EXPANDED_CLASS))
+        const measured = typical.length ? typical : rendered
+        list.itemHeight = measured.length ? measured.reduce((sum, element) => sum + element.offsetHeight, 0) / measured.length : 0
+        // The playing item stays at the top of the view as the spacer above it grows
+        setSpacerCount(list, list.top, initialOffset + focusIndex)
+        parentDiv.scrollTop += list.top.offsetHeight
+        setSpacerCount(list, list.bottom, firstPage.totalRecordCount - initialOffset - items.length)
+
+        if (!await this.prependItems(items.slice(0, focusIndex), parentDiv, initialOffset, viewToken, list)) return
+
+        this.attachScrollPagination(parentDiv, loadPage, viewToken, list, initialOffset + items.length, firstPage.totalRecordCount, initialOffset)
     }
 
     private async fetchGroupWatchedCount(groupId: string): Promise<{ playedItemCount: number, totalItemCount: number, playedRuntimeTicks: number, totalRuntimeTicks: number }> {

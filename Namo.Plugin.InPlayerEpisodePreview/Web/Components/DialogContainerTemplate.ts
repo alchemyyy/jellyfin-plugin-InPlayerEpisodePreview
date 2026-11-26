@@ -2,7 +2,11 @@ import {BaseTemplate} from "./BaseTemplate";
 import {closePreviewPopup, placePreviewPopup, PREVIEW_POPUP_ID} from "../Services/PreviewPopup";
 
 // The popup's shell: a layer over the window that lets clicks through, holding the dialog with its header (added
-// later as its first child), the group sidebar and the item list
+// later as its first child), the group sidebar and the item list.
+// Jellyfin Web's player takes an open dialog, an element matching `.dialogContainer .dialog.opened`, to hold the
+// user's input: while one is open, the player's controls stay up, and the wheel and keys leave its volume and position
+// alone. The popup takes that role. Its dialog container sits inside the layer rather than directly in the page, where
+// Jellyfin Web's dialogHelper puts its own, which other scripts manage as those dialogs.
 export class DialogContainerTemplate extends BaseTemplate {
     popupContentContainerId = 'popupContentContainer'
     popupFocusContainerId = 'popupFocusContainer'
@@ -17,10 +21,12 @@ export class DialogContainerTemplate extends BaseTemplate {
         // language=HTML
         return `
             <div id="${this.getElementId()}">
-                <div id="${this.popupFocusContainerId}" class="focuscontainer dialog previewPopup">
-                    <div class="previewPopupBody">
-                        <div id="${this.popupGroupSidebarId}" class="previewGroupSidebar"></div>
-                        <div id="${this.popupContentContainerId}" class="scrollY previewPopupScroller"></div>
+                <div class="dialogContainer">
+                    <div id="${this.popupFocusContainerId}" class="focuscontainer dialog opened previewPopup">
+                        <div class="previewPopupBody">
+                            <div id="${this.popupGroupSidebarId}" class="previewGroupSidebar"></div>
+                            <div id="${this.popupContentContainerId}" class="scrollY previewPopupScroller"></div>
+                        </div>
                     </div>
                 </div>
             </div>
